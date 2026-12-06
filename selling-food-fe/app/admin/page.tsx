@@ -6,8 +6,70 @@ import {
   foodApi,
   orderApi,
   paymentApi,
+  Payment,
   RevenueReport,
 } from '@/lib/api';
+
+function buildFallbackReport(payments: Payment[]): RevenueReport {
+  const now = new Date();
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  );
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  let totalRevenue = 0;
+  let todayRevenue = 0;
+  let monthRevenue = 0;
+  let paidCount = 0;
+  let waitingCount = 0;
+  const byMethod = { TRANSFER: 0, CASH: 0 };
+
+  const dailyMap = new Map<string, number>();
+  for (let offset = 6; offset >= 0; offset--) {
+    const d = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - offset,
+    );
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    dailyMap.set(key, 0);
+  }
+
+  for (const p of payments) {
+    if (p.status === 'WAITING_VERIFICATION') waitingCount++;
+    if (p.status !== 'PAID') continue;
+
+    paidCount++;
+    totalRevenue += p.amount;
+    byMethod[p.method] += p.amount;
+
+    const rawDate = p.paidAt || p.updatedAt || p.createdAt;
+    if (!rawDate) continue;
+    const dt = new Date(rawDate);
+    if (dt >= startOfToday) todayRevenue += p.amount;
+    if (dt >= startOfMonth) monthRevenue += p.amount;
+
+    const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    if (dailyMap.has(key)) {
+      dailyMap.set(key, (dailyMap.get(key) ?? 0) + p.amount);
+    }
+  }
+
+  return {
+    totalRevenue,
+    todayRevenue,
+    monthRevenue,
+    paidCount,
+    waitingCount,
+    byMethod,
+    daily: Array.from(dailyMap.entries()).map(([date, revenue]) => ({
+      date,
+      revenue,
+    })),
+  };
+}
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState({
@@ -23,26 +85,47 @@ export default function AdminDashboard() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    Promise.all([
+    Promise.allSettled([
       categoryApi.getAll(),
       foodApi.getAll(),
       orderApi.getAll(),
       paymentApi.getReport(),
+      paymentApi.getAll(),
     ])
-      .then(([cats, foods, orders, revReport]) => {
-        const avail = foods.data.filter((f) => f.isAvailable).length;
-        const pending = orders.data.filter((o) => o.status === 'PENDING').length;
+      .then(([catsRes, foodsRes, ordersRes, reportRes, paymentsRes]) => {
+        const cats = catsRes.status === 'fulfilled' ? catsRes.value.data : [];
+        const foods = foodsRes.status === 'fulfilled' ? foodsRes.value.data : [];
+        const orders = ordersRes.status === 'fulfilled' ? ordersRes.value.data : [];
+        const payments =
+          paymentsRes.status === 'fulfilled' ? paymentsRes.value.data : [];
+
+        const resolvedReport =
+          reportRes.status === 'fulfilled'
+            ? reportRes.value.data
+            : paymentsRes.status === 'fulfilled'
+              ? buildFallbackReport(payments)
+              : null;
+
+        const avail = foods.filter((f) => f.isAvailable).length;
+        const pending = orders.filter((o) => o.status === 'PENDING').length;
+
         setStats({
-          categories: cats.data.length,
-          foods: foods.data.length,
+          categories: cats.length,
+          foods: foods.length,
           available: avail,
-          orders: orders.data.length,
+          orders: orders.length,
           pendingOrders: pending,
-          waitingPayments: revReport.data.waitingCount,
+          waitingPayments: resolvedReport?.waitingCount ?? 0,
         });
-        setReport(revReport.data);
+        setReport(resolvedReport);
+
+        const firstFailure = [catsRes, foodsRes, ordersRes].find(
+          (r): r is PromiseRejectedResult => r.status === 'rejected',
+        );
+        if (firstFailure) {
+          setError(firstFailure.reason?.message || 'Sebagian data gagal dimuat');
+        }
       })
-      .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
 
