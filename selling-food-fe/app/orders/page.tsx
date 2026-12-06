@@ -2,9 +2,16 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { orderApi, Order } from '@/lib/api';
-import { ORDER_STATUS_META } from '@/lib/orderStatus';
+import {
+  orderApi,
+  paymentApi,
+  resolveAssetUrl,
+  Order,
+  PaymentMethod,
+} from '@/lib/api';
+import { ORDER_STATUS_META, PAYMENT_STATUS_META } from '@/lib/orderStatus';
 import { useAuth } from '@/context/AuthContext';
+import ReceiptModal from '@/components/ReceiptModal';
 
 export default function MyOrdersPage() {
   const { user, loading: authLoading, logout } = useAuth();
@@ -13,6 +20,18 @@ export default function MyOrdersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+
+  // Modal pembayaran
+  const [payOrder, setPayOrder] = useState<Order | null>(null);
+  const [payMethod, setPayMethod] = useState<PaymentMethod>('TRANSFER');
+  const [proofUrl, setProofUrl] = useState('');
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [payError, setPayError] = useState('');
+
+  // Preview gambar bukti bayar & struk
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -32,6 +51,59 @@ export default function MyOrdersPage() {
     }
     load();
   }, [user, authLoading, router]);
+
+  const openPayModal = (order: Order) => {
+    setPayOrder(order);
+    setPayMethod(order.payment?.method ?? 'TRANSFER');
+    setProofUrl(order.payment?.paymentProof ?? '');
+    setProofFile(null);
+    setPayError('');
+  };
+
+  const closePayModal = () => {
+    setPayOrder(null);
+    setProofFile(null);
+    setPayError('');
+  };
+
+  const handleSubmitPayment = async () => {
+    if (!payOrder) return;
+    setPayError('');
+
+    if (payMethod === 'TRANSFER' && !proofFile && !proofUrl.trim()) {
+      setPayError('Upload gambar bukti transfer atau isi URL bukti pembayaran');
+      return;
+    }
+
+    setPaying(true);
+    try {
+      let finalProof = proofUrl.trim() || undefined;
+      if (payMethod === 'TRANSFER' && proofFile) {
+        const uploadRes = await paymentApi.uploadProofFile(proofFile);
+        finalProof = uploadRes.data.url;
+      }
+
+      if (payMethod === 'TRANSFER' && finalProof) {
+        await paymentApi.submitProof(payOrder.id, {
+          paymentProof: finalProof,
+          method: 'TRANSFER',
+        });
+      } else {
+        await paymentApi.createOrUpdate({
+          orderId: payOrder.id,
+          method: payMethod,
+          ...(finalProof ? { paymentProof: finalProof } : {}),
+        });
+      }
+
+      closePayModal();
+      load();
+    } catch (err: any) {
+      setPayError(err.message);
+    } finally {
+      setPaying(false);
+    }
+  };
 
   const handleCancel = async (orderId: number) => {
     if (!confirm(`Batalkan pesanan #${orderId}?`)) return;
@@ -95,7 +167,7 @@ export default function MyOrdersPage() {
           <div>
             <h1 className="text-2xl font-bold text-gray-800">Pesanan Saya</h1>
             <p className="text-sm text-gray-400 mt-0.5">
-              Pantau status pesananmu di sini
+              Pantau status pesanan & pembayaranmu di sini
             </p>
           </div>
           <Link
@@ -138,6 +210,15 @@ export default function MyOrdersPage() {
           <div className="space-y-4">
             {orders.map((order) => {
               const statusMeta = ORDER_STATUS_META[order.status];
+              const payMeta = order.payment
+                ? PAYMENT_STATUS_META[order.payment.status]
+                : null;
+              const canPay =
+                order.status !== 'CANCELLED' &&
+                (!order.payment ||
+                  order.payment.status === 'UNPAID' ||
+                  order.payment.status === 'REJECTED');
+
               return (
                 <div
                   key={order.id}
@@ -145,7 +226,7 @@ export default function MyOrdersPage() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-gray-100">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-bold text-gray-800">
                           Pesanan #{order.id}
                         </span>
@@ -154,9 +235,11 @@ export default function MyOrdersPage() {
                             ? '🛵 Delivery'
                             : '🏪 Pickup'}
                         </span>
-                        {order.payment && (
-                          <span className="text-xs bg-blue-50 text-blue-600 px-2.5 py-0.5 rounded-full font-medium">
-                            💳 {order.payment.method} ({order.payment.status})
+                        {order.payment && payMeta && (
+                          <span
+                            className={`text-xs px-2.5 py-0.5 rounded-full font-semibold ${payMeta.badgeClass}`}
+                          >
+                            {payMeta.icon} {order.payment.method} • {payMeta.label}
                           </span>
                         )}
                       </div>
@@ -182,6 +265,12 @@ export default function MyOrdersPage() {
                     <div className="mt-3 text-xs text-gray-500 bg-gray-50 rounded-xl px-3.5 py-2.5">
                       <span className="font-semibold text-gray-700">Alamat:</span>{' '}
                       {order.address}
+                    </div>
+                  )}
+
+                  {order.payment?.status === 'REJECTED' && (
+                    <div className="mt-3 text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3.5 py-2.5">
+                      ⚠️ Bukti pembayaran ditolak admin. Silakan kirim ulang bukti pembayaran yang valid.
                     </div>
                   )}
 
@@ -226,17 +315,47 @@ export default function MyOrdersPage() {
                         Rp {order.totalPrice.toLocaleString('id-ID')}
                       </span>
                     </div>
-                    {order.status === 'PENDING' && (
+
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() => handleCancel(order.id)}
-                        disabled={cancellingId === order.id}
-                        className="text-xs font-semibold text-red-500 border border-red-200 hover:bg-red-50 px-4 py-2 rounded-xl transition disabled:opacity-50"
+                        type="button"
+                        onClick={() => setReceiptOrder(order)}
+                        className="text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 px-3.5 py-2 rounded-xl transition"
                       >
-                        {cancellingId === order.id
-                          ? 'Membatalkan...'
-                          : 'Batalkan Pesanan'}
+                        🧾 Struk
                       </button>
-                    )}
+                      {order.payment?.paymentProof && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewUrl(resolveAssetUrl(order.payment?.paymentProof))
+                          }
+                          className="text-xs font-semibold text-blue-600 bg-blue-50 hover:bg-blue-100 px-3.5 py-2 rounded-xl transition"
+                        >
+                          🖼️ Lihat Bukti
+                        </button>
+                      )}
+                      {canPay && (
+                        <button
+                          type="button"
+                          onClick={() => openPayModal(order)}
+                          className="text-xs font-semibold text-white bg-orange-500 hover:bg-orange-600 px-4 py-2 rounded-xl transition shadow-sm"
+                        >
+                          💳 {order.payment?.status === 'REJECTED' ? 'Bayar Ulang' : 'Bayar / Upload Bukti'}
+                        </button>
+                      )}
+                      {order.status === 'PENDING' && (
+                        <button
+                          onClick={() => handleCancel(order.id)}
+                          disabled={cancellingId === order.id}
+                          className="text-xs font-semibold text-red-500 border border-red-200 hover:bg-red-50 px-4 py-2 rounded-xl transition disabled:opacity-50"
+                        >
+                          {cancellingId === order.id
+                            ? 'Membatalkan...'
+                            : 'Batalkan'}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -244,6 +363,180 @@ export default function MyOrdersPage() {
           </div>
         )}
       </main>
+
+      {/* Modal Pembayaran */}
+      {payOrder && (
+        <div
+          className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 overflow-y-auto"
+          onClick={(e) => e.target === e.currentTarget && closePayModal()}
+        >
+          <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6 sm:p-7 my-auto animate-scale-in">
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 bg-orange-100 rounded-xl flex items-center justify-center text-xl">
+                  💳
+                </div>
+                <div>
+                  <h2 className="text-lg font-bold text-gray-800">
+                    Pembayaran #{payOrder.id}
+                  </h2>
+                  <p className="text-xs text-gray-400">
+                    Total: Rp {payOrder.totalPrice.toLocaleString('id-ID')}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closePayModal}
+                className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-400"
+              >
+                ✕
+              </button>
+            </div>
+
+            {payError && (
+              <div className="bg-red-50 text-red-600 text-xs px-3.5 py-2.5 rounded-xl mb-4 border border-red-100">
+                ⚠️ {payError}
+              </div>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label className="text-xs font-semibold text-gray-600 block mb-2">
+                  Metode Pembayaran
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      ['TRANSFER', '🏦 Transfer Bank'],
+                      ['CASH', '💵 Cash / Tunai'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setPayMethod(val)}
+                      className={`py-2.5 px-3 rounded-xl border-2 text-xs font-semibold transition ${
+                        payMethod === val
+                          ? 'border-orange-500 bg-orange-50 text-orange-600'
+                          : 'border-gray-200 text-gray-600 hover:border-gray-300'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {payMethod === 'TRANSFER' ? (
+                <>
+                  <div className="bg-orange-50 border border-orange-100 rounded-2xl p-3.5 text-xs text-gray-700 space-y-1">
+                    <div className="font-bold text-orange-600">
+                      Informasi Rekening Transfer
+                    </div>
+                    <div>Bank BCA: <span className="font-semibold">1234567890</span> a/n MakanYuk</div>
+                    <div>
+                      Nominal:{' '}
+                      <span className="font-bold text-orange-600">
+                        Rp {payOrder.totalPrice.toLocaleString('id-ID')}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-gray-600 block mb-1.5">
+                      Upload Gambar Bukti Transfer (JPG/PNG/WEBP, maks 5MB)
+                    </label>
+                    <input
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] ?? null;
+                        setProofFile(file);
+                      }}
+                      className="w-full text-xs text-gray-600 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-orange-50 file:text-orange-600 hover:file:bg-orange-100 border border-gray-200 rounded-xl p-1.5"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-semibold text-gray-600 block mb-1.5">
+                      Atau URL Bukti Transfer
+                    </label>
+                    <input
+                      type="text"
+                      value={proofUrl}
+                      onChange={(e) => setProofUrl(e.target.value)}
+                      placeholder="https://..."
+                      className="w-full border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm bg-gray-50 focus:outline-none focus:ring-2 focus:ring-orange-400"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div className="bg-gray-50 border border-gray-200 rounded-2xl p-4 text-xs text-gray-600 leading-relaxed">
+                  💵 Pembayaran dilakukan secara tunai (Cash) saat pesanan diantar atau diambil di tempat. Admin akan menandai lunas setelah pembayaran diterima.
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 mt-6">
+              <button
+                type="button"
+                onClick={closePayModal}
+                className="px-4 py-2.5 text-sm border border-gray-200 rounded-xl hover:bg-gray-50 text-gray-600 font-medium"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                disabled={paying}
+                onClick={handleSubmitPayment}
+                className="px-5 py-2.5 text-sm bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-semibold disabled:opacity-50 shadow-md shadow-orange-100"
+              >
+                {paying
+                  ? 'Mengirim...'
+                  : payMethod === 'TRANSFER'
+                    ? 'Kirim Bukti Pembayaran'
+                    : 'Simpan Metode Cash'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Preview Bukti Pembayaran */}
+      {previewUrl && (
+        <div
+          className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50 p-4"
+          onClick={() => setPreviewUrl(null)}
+        >
+          <div className="bg-white rounded-3xl p-4 max-w-lg w-full shadow-2xl">
+            <div className="flex items-center justify-between mb-3">
+              <span className="font-bold text-sm text-gray-800">
+                Bukti Pembayaran
+              </span>
+              <button
+                type="button"
+                onClick={() => setPreviewUrl(null)}
+                className="w-8 h-8 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-500"
+              >
+                ✕
+              </button>
+            </div>
+            <img
+              src={previewUrl}
+              alt="Bukti pembayaran"
+              className="w-full max-h-[70vh] object-contain rounded-2xl bg-gray-50"
+            />
+          </div>
+        </div>
+      )}
+
+      {receiptOrder && (
+        <ReceiptModal
+          order={receiptOrder}
+          onClose={() => setReceiptOrder(null)}
+        />
+      )}
     </div>
   );
 }

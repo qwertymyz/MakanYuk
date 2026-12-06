@@ -23,10 +23,18 @@ import { RolesGuard } from './guard/roles.guard';
 export class AuthController {
   constructor(private authService: AuthService) {}
 
-  // REGISTER
+  // REGISTER PUBLIK (CUSTOMER ONLY)
   @Post('register')
   register(@Body() data: RegisterDto) {
     return this.authService.register(data);
+  }
+
+  // CREATE USER - ADMIN ONLY (Bisa buat ADMIN / CUSTOMER)
+  @Post('users')
+  @UseGuards(AuthGuard('jwt'), RolesGuard)
+  @Roles('ADMIN')
+  createUserByAdmin(@Body() data: RegisterDto) {
+    return this.authService.createUserByAdmin(data);
   }
 
   // LOGIN

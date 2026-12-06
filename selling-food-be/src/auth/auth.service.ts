@@ -1,12 +1,14 @@
 import {
   Injectable,
   ConflictException,
+  ForbiddenException,
   UnauthorizedException,
   NotFoundException,
 } from '@nestjs/common';
 
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
+import { Role } from '@prisma/client';
 import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -19,8 +21,26 @@ export class AuthService {
     private jwt: JwtService,
   ) {}
 
-  // REGISTER
+  // REGISTER PUBLIK (Hanya CUSTOMER)
   async register(data: RegisterDto) {
+    if (data.role && data.role !== Role.CUSTOMER) {
+      throw new ForbiddenException(
+        'Registrasi publik hanya diperbolehkan untuk role CUSTOMER',
+      );
+    }
+
+    return this.createUser({ ...data, role: Role.CUSTOMER });
+  }
+
+  // BUAT USER OLEH ADMIN (Bisa ADMIN atau CUSTOMER)
+  async createUserByAdmin(data: RegisterDto) {
+    return this.createUser({
+      ...data,
+      role: data.role ?? Role.CUSTOMER,
+    });
+  }
+
+  private async createUser(data: RegisterDto & { role: Role }) {
     const email = data.email.toLowerCase();
 
     const existingUser = await this.prisma.user.findUnique({

@@ -1,5 +1,11 @@
 const BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
 
+export function resolveAssetUrl(path?: string | null): string {
+  if (!path) return '';
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  return `${BASE}${path.startsWith('/') ? path : `/${path}`}`;
+}
+
 function getToken() {
   if (typeof window === 'undefined') return null;
   return localStorage.getItem('token');
@@ -15,17 +21,7 @@ function formatErrorMessage(message: unknown): string {
   return 'Terjadi kesalahan pada server';
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${BASE}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(options.headers || {}),
-    },
-  });
-
+async function parseJsonResponse<T>(res: Response): Promise<T> {
   const rawText = await res.text();
   let data: any = null;
   try {
@@ -41,6 +37,20 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return data as T;
 }
 
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const res = await fetch(`${BASE}${path}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
+  });
+
+  return parseJsonResponse<T>(res);
+}
+
 // AUTH
 export const authApi = {
   register: (body: object) =>
@@ -51,6 +61,16 @@ export const authApi = {
       data: { id: number; name: string; email: string; role: string; token?: string };
     }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   getProfiles: () => request<{ data: User[] }>('/auth/profiles'),
+  createUser: (body: {
+    name: string;
+    email: string;
+    password: string;
+    role: 'ADMIN' | 'CUSTOMER';
+  }) =>
+    request<{ message: string; data: User }>('/auth/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   updateProfile: (id: number, body: { name?: string; email?: string }) =>
     request<{ message: string; data: User }>(`/auth/profile/${id}`, {
       method: 'PATCH',
@@ -118,6 +138,54 @@ export const orderApi = {
     }),
 };
 
+// PAYMENT
+export const paymentApi = {
+  createOrUpdate: (body: {
+    orderId: number;
+    method: PaymentMethod;
+    paymentProof?: string;
+  }) =>
+    request<{ message: string; data: Payment }>('/payments', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  uploadProofFile: async (file: File) => {
+    const token = getToken();
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`${BASE}/payments/upload`, {
+      method: 'POST',
+      headers: {
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: formData,
+    });
+    return parseJsonResponse<{ message: string; data: { url: string } }>(res);
+  },
+  submitProof: (
+    orderId: number,
+    body: { paymentProof: string; method?: PaymentMethod },
+  ) =>
+    request<{ message: string; data: Payment }>(`/payments/order/${orderId}/proof`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+  getMy: () => request<{ data: Payment[] }>('/payments/my'),
+  getAll: (params?: { status?: PaymentStatus; method?: PaymentMethod }) => {
+    const q = new URLSearchParams();
+    if (params?.status) q.set('status', params.status);
+    if (params?.method) q.set('method', params.method);
+    return request<{ data: Payment[] }>(`/payments${q.toString() ? '?' + q : ''}`);
+  },
+  getReport: () => request<{ data: RevenueReport }>('/payments/report'),
+  getOne: (id: number) => request<{ data: Payment }>(`/payments/${id}`),
+  verify: (id: number, status: 'PAID' | 'REJECTED') =>
+    request<{ message: string; data: Payment }>(`/payments/${id}/verify`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    }),
+};
+
 // Types
 export type OrderType = 'DELIVERY' | 'PICKUP';
 export type OrderStatus =
@@ -171,7 +239,7 @@ export interface OrderItem {
     id: number;
     name: string;
     image?: string | null;
-    origin: string;
+    origin?: string;
   };
 }
 export interface Payment {
@@ -182,6 +250,21 @@ export interface Payment {
   paymentProof?: string | null;
   status: PaymentStatus;
   paidAt?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+  order?: Order;
+}
+export interface RevenueReport {
+  totalRevenue: number;
+  todayRevenue: number;
+  monthRevenue: number;
+  paidCount: number;
+  waitingCount: number;
+  byMethod: {
+    TRANSFER: number;
+    CASH: number;
+  };
+  daily: { date: string; revenue: number }[];
 }
 export interface Order {
   id: number;

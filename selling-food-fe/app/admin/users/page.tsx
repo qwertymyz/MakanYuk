@@ -11,8 +11,14 @@ export default function AdminUsersPage() {
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
 
+  const [modalMode, setModalMode] = useState<'create' | 'edit' | null>(null);
   const [selected, setSelected] = useState<User | null>(null);
-  const [form, setForm] = useState({ name: '', email: '' });
+  const [form, setForm] = useState({
+    name: '',
+    email: '',
+    password: '',
+    role: 'CUSTOMER' as 'ADMIN' | 'CUSTOMER',
+  });
   const [saving, setSaving] = useState(false);
   const [modalError, setModalError] = useState('');
 
@@ -37,26 +43,48 @@ export default function AdminUsersPage() {
     return u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
   });
 
+  const openCreate = () => {
+    setSelected(null);
+    setForm({ name: '', email: '', password: '', role: 'CUSTOMER' });
+    setModalError('');
+    setModalMode('create');
+  };
+
   const openEdit = (u: User) => {
     setSelected(u);
-    setForm({ name: u.name, email: u.email });
+    setForm({
+      name: u.name,
+      email: u.email,
+      password: '',
+      role: u.role === 'ADMIN' ? 'ADMIN' : 'CUSTOMER',
+    });
     setModalError('');
+    setModalMode('edit');
   };
 
   const closeModal = () => {
+    setModalMode(null);
     setSelected(null);
     setModalError('');
   };
 
   const handleSave = async () => {
-    if (!selected) return;
     setModalError('');
     setSaving(true);
     try {
-      await authApi.updateProfile(selected.id, {
-        name: form.name.trim(),
-        email: form.email.trim(),
-      });
+      if (modalMode === 'create') {
+        await authApi.createUser({
+          name: form.name.trim(),
+          email: form.email.trim(),
+          password: form.password,
+          role: form.role,
+        });
+      } else if (modalMode === 'edit' && selected) {
+        await authApi.updateProfile(selected.id, {
+          name: form.name.trim(),
+          email: form.email.trim(),
+        });
+      }
       closeModal();
       load();
     } catch (err: any) {
@@ -90,6 +118,12 @@ export default function AdminUsersPage() {
             {filtered.length} dari {users.length} pengguna terdaftar
           </p>
         </div>
+        <button
+          onClick={openCreate}
+          className="flex items-center gap-2 bg-orange-500 hover:bg-orange-600 text-white px-4 py-2.5 rounded-xl text-sm font-semibold transition shadow-md shadow-orange-100"
+        >
+          <span>+</span> Tambah User
+        </button>
       </div>
 
       {/* Filter & Search */}
@@ -236,8 +270,8 @@ export default function AdminUsersPage() {
         </div>
       )}
 
-      {/* Modal Edit User */}
-      {selected && (
+      {/* Modal Create / Edit User */}
+      {modalMode && (
         <div
           className="fixed inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-50 p-4 overflow-y-auto"
           onClick={(e) => e.target === e.currentTarget && closeModal()}
@@ -248,7 +282,9 @@ export default function AdminUsersPage() {
                 <div className="w-10 h-10 bg-orange-100 rounded-xl flex items-center justify-center text-xl">
                   👤
                 </div>
-                <h2 className="text-lg font-bold text-gray-800">Edit User</h2>
+                <h2 className="text-lg font-bold text-gray-800">
+                  {modalMode === 'create' ? 'Tambah User Baru' : 'Edit User'}
+                </h2>
               </div>
               <button
                 type="button"
@@ -289,6 +325,43 @@ export default function AdminUsersPage() {
                   className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50 transition"
                 />
               </div>
+
+              {modalMode === 'create' && (
+                <>
+                  <div>
+                    <label className="text-sm font-semibold text-gray-700 block mb-2">
+                      Password <span className="text-red-400">*</span>
+                    </label>
+                    <input
+                      type="password"
+                      value={form.password}
+                      onChange={(e) =>
+                        setForm({ ...form, password: e.target.value })
+                      }
+                      placeholder="Minimal 6 karakter"
+                      className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50 transition"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-sm font-semibold text-gray-700 block mb-2">
+                      Role <span className="text-red-400">*</span>
+                    </label>
+                    <select
+                      value={form.role}
+                      onChange={(e) =>
+                        setForm({
+                          ...form,
+                          role: e.target.value as 'ADMIN' | 'CUSTOMER',
+                        })
+                      }
+                      className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-orange-400 bg-gray-50 transition"
+                    >
+                      <option value="CUSTOMER">CUSTOMER</option>
+                      <option value="ADMIN">ADMIN</option>
+                    </select>
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 mt-6">
@@ -300,7 +373,12 @@ export default function AdminUsersPage() {
               </button>
               <button
                 onClick={handleSave}
-                disabled={saving || !form.name.trim() || !form.email.trim()}
+                disabled={
+                  saving ||
+                  !form.name.trim() ||
+                  !form.email.trim() ||
+                  (modalMode === 'create' && form.password.length < 6)
+                }
                 className="px-5 py-2.5 text-sm bg-orange-500 hover:bg-orange-600 text-white rounded-xl font-semibold disabled:opacity-50 transition shadow-md shadow-orange-100"
               >
                 {saving ? '⏳ Menyimpan...' : '✅ Simpan'}

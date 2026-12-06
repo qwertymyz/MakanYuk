@@ -1,7 +1,13 @@
 'use client';
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { orderApi, Order, OrderStatus } from '@/lib/api';
-import { ORDER_STATUS_LIST, ORDER_STATUS_META } from '@/lib/orderStatus';
+import {
+  ORDER_STATUS_LIST,
+  ORDER_STATUS_META,
+  PAYMENT_STATUS_META,
+} from '@/lib/orderStatus';
+import ReceiptModal from '@/components/ReceiptModal';
 
 export default function AdminOrdersPage() {
   const [orders, setOrders] = useState<Order[]>([]);
@@ -10,6 +16,7 @@ export default function AdminOrdersPage() {
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [search, setSearch] = useState('');
   const [updatingId, setUpdatingId] = useState<number | null>(null);
+  const [receiptOrder, setReceiptOrder] = useState<Order | null>(null);
 
   const load = () => {
     setLoading(true);
@@ -144,9 +151,14 @@ export default function AdminOrdersPage() {
                           : '🏪 Pickup'}
                       </span>
                       {order.payment && (
-                        <span className="text-xs bg-blue-50 text-blue-600 px-2.5 py-1 rounded-full font-medium">
-                          💳 {order.payment.method}
-                        </span>
+                        <Link
+                          href="/admin/payments"
+                          className={`text-xs px-2.5 py-1 rounded-full font-semibold ${PAYMENT_STATUS_META[order.payment.status].badgeClass}`}
+                        >
+                          {PAYMENT_STATUS_META[order.payment.status].icon}{' '}
+                          {order.payment.method} •{' '}
+                          {PAYMENT_STATUS_META[order.payment.status].label}
+                        </Link>
                       )}
                     </div>
                     <div className="text-xs text-gray-500 mt-1.5">
@@ -208,10 +220,14 @@ export default function AdminOrdersPage() {
                   ))}
                 </div>
 
-                <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
-                  <span className="text-xs text-gray-400">
-                    {order.orderItems.length} jenis item
-                  </span>
+                <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setReceiptOrder(order)}
+                    className="text-xs font-semibold text-gray-600 bg-gray-100 hover:bg-gray-200 px-3.5 py-1.5 rounded-xl transition"
+                  >
+                    🧾 Cetak Struk
+                  </button>
                   <div className="text-right">
                     <span className="text-xs text-gray-400 mr-2">Total:</span>
                     <span className="text-base font-extrabold text-orange-500">
@@ -223,6 +239,13 @@ export default function AdminOrdersPage() {
             );
           })}
         </div>
+      )}
+
+      {receiptOrder && (
+        <ReceiptModal
+          order={receiptOrder}
+          onClose={() => setReceiptOrder(null)}
+        />
       )}
     </div>
   );

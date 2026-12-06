@@ -1,4 +1,4 @@
-import { OrderStatus } from './api';
+import { OrderStatus, PaymentStatus } from './api';
 
 export const ORDER_STATUS_META: Record<
   OrderStatus,
@@ -43,4 +43,37 @@ export const ORDER_STATUS_LIST: OrderStatus[] = [
   'READY',
   'COMPLETED',
   'CANCELLED',
+];
+
+export const PAYMENT_STATUS_META: Record<
+  PaymentStatus,
+  { label: string; badgeClass: string; icon: string }
+> = {
+  UNPAID: {
+    label: 'Belum Dibayar',
+    badgeClass: 'bg-gray-100 text-gray-600',
+    icon: '🕒',
+  },
+  WAITING_VERIFICATION: {
+    label: 'Menunggu Verifikasi',
+    badgeClass: 'bg-amber-100 text-amber-700',
+    icon: '🔍',
+  },
+  PAID: {
+    label: 'Lunas',
+    badgeClass: 'bg-green-100 text-green-700',
+    icon: '✅',
+  },
+  REJECTED: {
+    label: 'Ditolak',
+    badgeClass: 'bg-red-100 text-red-600',
+    icon: '❌',
+  },
+};
+
+export const PAYMENT_STATUS_LIST: PaymentStatus[] = [
+  'UNPAID',
+  'WAITING_VERIFICATION',
+  'PAID',
+  'REJECTED',
 ];

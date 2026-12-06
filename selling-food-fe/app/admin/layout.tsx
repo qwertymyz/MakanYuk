@@ -7,6 +7,7 @@ import { useAuth } from '@/context/AuthContext';
 const navItems = [
   { href: '/admin', label: 'Dashboard', icon: '📊', exact: true },
   { href: '/admin/orders', label: 'Pesanan', icon: '🛒', exact: false },
+  { href: '/admin/payments', label: 'Pembayaran', icon: '💳', exact: false },
   { href: '/admin/categories', label: 'Kategori', icon: '📂', exact: false },
   { href: '/admin/foods', label: 'Makanan', icon: '🍔', exact: false },
   { href: '/admin/users', label: 'Users', icon: '👥', exact: false },
